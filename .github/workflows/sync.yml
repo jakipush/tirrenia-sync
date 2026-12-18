@@ -1,0 +1,22 @@
+name: Sync Newsky -> Supabase
+
+on:
+  schedule:
+    - cron: "*/30 * * * *" # ogni 30 minuti
+  workflow_dispatch: # pulsante manuale
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Run sync
+        env:
+          NEWSKY_API_KEY: ${{ secrets.NEWSKY_API_KEY }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
+          DEFAULT_PILOT_ID: ${{ secrets.DEFAULT_PILOT_ID }}
+        run: python sync_newsky.py
