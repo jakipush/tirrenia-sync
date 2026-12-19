@@ -1,6 +1,5 @@
 import json
 import os
-import sys
 import urllib.request
 import urllib.error
 
@@ -64,6 +63,17 @@ def get_existing_finance_descriptions():
     return {r.get("description") for r in rows if r.get("description")}
 
 
+def get_profiles_map():
+    url = f"{SUPABASE_URL.rstrip('/')}/rest/v1/profiles?select=id,full_name,callsign"
+    rows = http_json(url, method="GET", headers=supabase_headers(prefer=""))
+    by_name = {}
+    for r in rows:
+        name = (r.get("full_name") or "").strip().lower()
+        if name:
+            by_name[name] = r["id"]
+    return by_name
+
+
 def insert_row(table, payload):
     url = f"{SUPABASE_URL.rstrip('/')}/rest/v1/{table}"
     http_json(url, method="POST", headers=supabase_headers(), body=payload)
@@ -83,20 +93,6 @@ def pick(obj, *keys, default=None):
     return default
 
 
-def extract_landing_rate(detail):
-    violations = pick(detail, "result.violations", default=[]) or []
-    for v in violations:
-        entry = v.get("entry") or {}
-        if entry.get("type") == "landing":
-            rate = pick(entry, "payload.touchDown.rate")
-            if rate is not None:
-                try:
-                    return -abs(int(round(float(rate))))
-                except (TypeError, ValueError):
-                    pass
-    return 0
-
-
 def main():
     print("Scarico i voli recenti da Newsky...")
     flights = fetch_recent_flights()
@@ -106,6 +102,7 @@ def main():
 
     existing_links = get_existing_pirep_links()
     existing_fin = get_existing_finance_descriptions()
+    profiles_by_name = get_profiles_map()
     added_pireps = 0
     added_finances = 0
 
@@ -139,21 +136,31 @@ def main():
         except (TypeError, ValueError):
             flight_time_min = 0
 
-        landing_rate = extract_landing_rate(detail)
+        raw_score = pick(detail, "rating", "result.rating")
+        try:
+            score = round(float(raw_score), 2) if raw_score is not None else None
+        except (TypeError, ValueError):
+            score = None
+
+        pilot_fullname = str(pick(detail, "pilot.fullname", default="") or "").strip() or None
+        matched_pilot_id = profiles_by_name.get(pilot_fullname.lower()) if pilot_fullname else None
+        pilot_id = matched_pilot_id or DEFAULT_PILOT_ID
 
         insert_row("pireps", {
-            "pilot_id": DEFAULT_PILOT_ID,
+            "pilot_id": pilot_id,
+            "pilot_name": pilot_fullname,
             "flight_number": flight_number,
             "aircraft_type": aircraft_type,
             "dep_icao": dep_icao,
             "arr_icao": arr_icao,
             "flight_time_min": flight_time_min,
-            "landing_rate": landing_rate,
+            "landing_rate": 0,
+            "score": score,
             "newsky_link": newsky_link,
         })
         existing_links.add(newsky_link)
         added_pireps += 1
-        print(f"[PIREP] {flight_number} {dep_icao}->{arr_icao} ({aircraft_type}) {flight_time_min} min | {landing_rate} fpm")
+        print(f"[PIREP] {flight_number} | {pilot_fullname or 'N/D'} | {dep_icao}->{arr_icao} | {flight_time_min}m | score: {score}")
 
         revenue = pick(detail, "result.totals.revenue", default=0) or 0
         expenses = pick(detail, "result.totals.expenses", default=0) or 0
